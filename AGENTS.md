@@ -144,7 +144,7 @@ git show HEAD:telemetry/<file>.md | head
 
 ## Code Conventions & Common Patterns
 
-**编辑任何文档前先读这一条——无源码接手（硬约束）。**
+**编辑任何文档前先读这一条——无源码接手（硬约束）。该规则只约束文档，不约束对话。**
 本仓库**不携带素材树**，所以每篇文档都必须能被一个**手上没有素材树**的读者完整读懂并复验。这是本仓库成立的前提，不是风格偏好。编辑时守住四条：
 
 1. **每条结论自带定位手段。** 给出可复跑的唯一字面量或 grep 定位串。行号只是辅助——它绑定被审计的版本，且指向读者手上根本没有的产物。**只给行号 = 这条结论不可复验**，等同于没写。
@@ -152,7 +152,7 @@ git show HEAD:telemetry/<file>.md | head
 3. **不要把素材树提交回来。** `cli/`、`desktop/asar-tree/`、`desktop/main-process-readable/`、`desktop/native-unpacked/`、`telemetry/native/`、`android/` 都在 `.gitignore` 里，只应存在于本地工作树。需要引用其中内容时，引用方式见 `Reproduction Path`。
 4. **不要新增提取脚本。** 提取链路的复现规则一律以散文陈述，不落盘为脚本（`telemetry/tools/` 下既有的三个分析工具是历史例外，不再扩充）。
 
-以下为其余约定：
+以下为其余文档约定（不适用于约束对话）：
 
 - **证据最小单位** `文件:行`（桌面端 `index.chunk-DzZc-q0x.js:130039`、CLI `mod-0365.js:544`、原生 `strings:13055`），并同时记录**原文片段**（grep 定位串）；行号仅对 `desktop/main-process-readable/` 有效，片段可跨格式化版本重定位。
 - 确定性标注：全仓统一用 `[Observed]`（有原文/行号证据）/ `[Inference]`（推断，须写明所依赖的 `[Observed]` 前提）。

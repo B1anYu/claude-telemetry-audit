@@ -19,3 +19,5 @@ telemetry/native/
 claude.apk*
 *.xapk*
 android/
+
+*.ipa
