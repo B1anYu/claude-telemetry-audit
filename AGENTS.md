@@ -4,7 +4,7 @@
 
 - 分析工作区（非可构建软件项目）：对 **Claude Desktop 2.9939.2**（macOS/Electron，`app.asar` 解包）、**Claude Code CLI 2.1.283**（bun 单文件二进制，切分出明文模块）与 **Claude Android 1.260930.20**（`com.anthropic.claude`，Play base APK + R8 混淆后的 jadx 产物）做遥测/隐私/指纹审计。源码提取是一次性过程，**提取产物不入库**，复现规则见 `Reproduction Path` 一节。
 - **平台范围**：`desktop/`（含 `native-unpacked/` 的 Mach-O）**只覆盖 macOS 构建**；Electron 单包内含各平台 JS 分支（`process.platform === "win32"` 等），所以代码里能看到 Windows 分支，但**各平台的实际路径、安装形态与卸载行为不在这棵树里，本仓库无法证实**。**Android 端单独立篇**（`telemetry/android.md`），素材为 Play 分发 base APK 的 jadx 产物，与 desktop/cli **不共享代码**；`android/` 素材树同样只存在于本地工作树（gitignore）。
-- 产出：`README.md`（对外成稿；§8 的索引表已失效，待重写）、`telemetry/` 下三篇主题文档（`cli.md`、`desktop.md`、`linked.md`）、一份数据附录（`desktop-event-catalog.md`）与 Android 篇（`android.md`）。
+- 产出：`README.md`（对外成稿；§8 的索引表已失效，待重写）、`telemetry/` 下主题文档（`cli.md`（CLI **linux-x64 活文档**，随版本更新）、`cli-mac.md`（CLI darwin-arm64 2.1.283 冻结审计）、`desktop.md`、`linked.md`）、一份数据附录（`desktop-event-catalog.md`）与 Android 篇（`android.md`）。
 - 仓库**只保留结论、复现规则与分析工具，不保留任何逆向产物**：解包树、切分出的模块、反编译源、原生转储一律不入库（规则见 `Reproduction Path`）。原始安装件同样不在仓库内，需自行从公开分发渠道获取。
 - 报告结论可由「公开分发制品 + `Reproduction Path` 的规则」重建并逐条核对。
 
@@ -79,6 +79,8 @@ Android 篇另有一套三形态：原始 dex（`android/apk-tree/classes*.dex`�
 
 CLI 模块体量很大（最大约 4MB），报告里 CLI 的行号只作参考；锚点请用每条结论附带的 grep 定位串。另注意：本机 `grep` 对超大文件只扫前 4MB，尾段匹配会静默丢失，复验时限定到具体模块文件，不要对整目录盲跑。
 
+**linux-x64 活文档**（`telemetry/cli.md`）的素材另树存放：`cli-linux/<版本>/`，切分规则与上完全相同（该规则已在 darwin-arm64 / darwin-x64 / linux-x64 2.1.283 / linux-x64 2.1.301 四个构建上验证稳定）。制品按 `https://downloads.claude.ai/claude-code-releases/<版本>/linux-x64/claude` 获取，manifest 在同级 `manifest.json`。
+
 ### Android
 
 解包得到 `classes*.dex` 与 `AndroidManifest.xml`。反编译用 **jadx，版本必须锁在 1.5.1**，`-j 8 --no-res --log-level warn`，输入整个 APK（不要先拆 dex 再跑）。报告的行号指向这个产物。
@@ -95,11 +97,12 @@ R8 合成的协程状态机等方法 jadx 反编译不出来，要看字节码�
 
 | 目录 | 内容 | 入库 |
 |---|---|---|
-| `telemetry/` | 5 篇 `.md`（`cli.md`、`desktop.md`、`linked.md`、`desktop-event-catalog.md`、`android.md`）+ `tools/`（`macho.py`、`swiftdemangle.py`、`dex.py`） | **是** |
+| `telemetry/` | 6 篇 `.md`（`cli.md`、`cli-mac.md`、`desktop.md`、`linked.md`、`desktop-event-catalog.md`、`android.md`）+ `tools/`（`macho.py`、`swiftdemangle.py`、`dex.py`） | **是** |
 | `desktop/asar-tree/` | asar 原样解包：`.vite/build`（250 chunk + 7 个 worker 子目录）、`.vite/renderer`（6 个窗口）、`resources`（含解开 `.skill` 后的 `skills-unpacked`）、`compile-cache`、vendored `node_modules` | 否 |
 | `desktop/main-process-readable/` | prettier 3.9.9 / 列宽 100 的产物 —— **Desktop 与事件清单的行号基准** | 否 |
 | `desktop/native-unpacked/` | `app.asar.unpacked/` 里的 10 个原生件（`swift_addon.node` 24.6M、`claude-native-binding.node` 5.0M、`github-mcp-server` 39.8M、`libmsalruntime_arm64.dylib` 等） | 否 |
 | `cli/modules/` | `mod-0000.js … mod-2152.js`（编号连续）+ `MODULES.txt`（逐行 模块名 字节数） | 否 |
+| `cli-linux/<版本>/` | linux-x64 逐版本模块树（`modules/mod-NNNN.js` + `MODULES.txt`），现有 2.1.283 / 2.1.301 —— `telemetry/cli.md` 的锚点基准，随版本累积 | 否 |
 | `telemetry/native/` | 46 个原生转储（info / imports / exports / strings 四类） | 否 |
 | `android/` | Android 素材树：`apk-tree/`（APK 原样解包）、`jadx-sources/`（**Android 行号基准**）、`manifest-readable/`、`dex-strings.txt` | 否 |
 
@@ -149,7 +152,7 @@ git show HEAD:telemetry/<file>.md | head
 
 1. **每条结论自带定位手段。** 给出可复跑的唯一字面量或 grep 定位串。行号只是辅助——它绑定被审计的版本，且指向读者手上根本没有的产物。**只给行号 = 这条结论不可复验**，等同于没写。
 2. **不写依赖素材树的相互引用。** 「见上文那份 chunk」「同前」这类写法对读者无效。要引就引仓库相对路径 `telemetry/<file>.md`。
-3. **不要把素材树提交回来。** `cli/`、`desktop/asar-tree/`、`desktop/main-process-readable/`、`desktop/native-unpacked/`、`telemetry/native/`、`android/` 都在 `.gitignore` 里，只应存在于本地工作树。需要引用其中内容时，引用方式见 `Reproduction Path`。
+3. **不要把素材树提交回来。** `cli/`、`cli-linux/`、`desktop/asar-tree/`、`desktop/main-process-readable/`、`desktop/native-unpacked/`、`telemetry/native/`、`android/` 都在 `.gitignore` 里，只应存在于本地工作树。需要引用其中内容时，引用方式见 `Reproduction Path`。
 4. **不要新增提取脚本。** 提取链路的复现规则一律以散文陈述，不落盘为脚本（`telemetry/tools/` 下既有的三个分析工具是历史例外，不再扩充）。
 
 以下为其余文档约定（不适用于约束对话）：
@@ -169,7 +172,8 @@ git show HEAD:telemetry/<file>.md | head
 | 文件 | 内容 | 定位用途 |
 |---|---|---|
 | `README.md` | 对外成稿：速查结论、Desktop/CLI 通道、跨端关联场景、加固建议、§8 索引表（**已失效**，待重写） | 结论层入口 |
-| `telemetry/cli.md` | Claude Code CLI 2.1.283：通道 A–I、标识符、上行字段、BYOK/第三方暴露面、开关矩阵、负面清单 | CLI 主题唯一入口 |
+| `telemetry/cli-mac.md` | Claude Code CLI 2.1.283（darwin-arm64，**冻结**）：通道 A–I、标识符、上行字段、BYOK/第三方暴露面、开关矩阵、负面清单 | mac 审计唯一入口 |
+| `telemetry/cli.md` | Claude Code CLI **linux-x64 活文档**（基线 2.1.301，随版本更新）：素材与复现、锚点健康表、版本变动记录 | linux 审计唯一入口 |
 | `telemetry/desktop.md` | Claude Desktop 2.9939.2：四条通道、身份与 DeviceRegistry、Desktop↔CLI 耦合、指纹面、原生模块、开关 | Desktop 主题唯一入口 |
 | `telemetry/linked.md` | 跨端关联：三种场景的判定、唯一机械 join（出口 IP + 时间窗）、已证伪机制清单、切断措施 | 跨端判定唯一入口 |
 | `telemetry/desktop-event-catalog.md` | 722 个 Desktop 事件名的逐条清单（含首个调用点行号），纯数据附录 | 按事件名查取 |
@@ -182,7 +186,8 @@ git show HEAD:telemetry/<file>.md | head
 
 > 下表是当前工作树里的全部文档。
 
-- **`cli.md`**（Claude Code CLI）：§1 provider 分类与闸门 · §2 通道 A–I · §3 标识符 · §4 上行字段（事件载荷 / GrowthBook 属性 / 请求头 / 模型请求面） · §5 第三方 provider 暴露面 · §6 开关矩阵 · §7 负面清单 · §8 未复验边界
+- **`cli-mac.md`**（Claude Code CLI，darwin-arm64 2.1.283，冻结）：§1 provider 分类与闸门 · §2 通道 A–I · §3 标识符 · §4 上行字段（事件载荷 / GrowthBook 属性 / 请求头 / 模型请求面） · §5 第三方 provider 暴露面 · §6 开关矩阵 · §7 负面清单 · §8 未复验边界
+- **`cli.md`**（Claude Code CLI linux-x64 活文档）：§0 结论速览 · §1 素材与复现 · §2 与 cli-mac.md 的锚点迁移 · §3 版本变动记录 · §4 基线移植待办
 - **`desktop.md`**（Claude Desktop）：§1 通道全景 · §2 四条通道逐条 · §3 标识符与 DeviceRegistry · §4 开关汇总 · §5 rowPk 的遥测去向 · §6 Desktop→CLI 耦合（二进制/env/共享配置根/OTel 注入） · §7 指纹面（提示词/头/日志包） · §8 原生模块 · §9 负面清单 · §10 未找到与需补证
 - **`linked.md`**（跨端关联）：§1 BYOK 未登录仍发出的请求 · §2 唯一机械 join · §3 关联路径逐条 · §4 已证伪机制 · §5 指纹面两端对照 · §6 切断措施 · §7 静态不可判定项
 - **`desktop-event-catalog.md`**：722 事件清单（数据附录）

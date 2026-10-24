@@ -138,7 +138,7 @@ CLI 的上报行为由一个判断决定：**它把你算不算「第一方」�
 - **遥测里没有时区、语言、主机名。**但时区会通过提示词进入模型请求。主机名只在两个场景的请求体里出现：受信设备注册，以及 Cowork 远程设备注册。
 - **`anthropic-client-platform` 这个请求头不是默认发的**，只有由桌面端拉起的会话才带。
 
-详见 [`telemetry/cli.md`](telemetry/cli.md)：判定机制在 §1，通道在 §2，中转域名上报在 §5.2，模型请求面在 §4.4。
+详见 [`telemetry/cli-mac.md`](telemetry/cli-mac.md)：判定机制在 §1，通道在 §2，中转域名上报在 §5.2，模型请求面在 §4.4。
 
 ### 2.3 两端共有的结论
 
@@ -333,9 +333,9 @@ export CLAUDE_CODE_DISABLE_GIT_INSTRUCTIONS=1
 | `inference_host` | 桌面端 | 你配置的推理端点域名 | 配置文件 | 产品事件（明文） | 改配置 | `desktop.md` §2.2 |
 | `app_session_id` | 桌面端 | 每次启动随机生成 | 只在内存里 | 产品事件 | 每次启动都换 | `desktop.md` §2.2 |
 | Secure Enclave 密钥 | 桌面端 | 在硬件里**随机生成**的 P-256 密钥对（不是读出来的硬件 ID） | 钥匙串 | 设备注册；匹配出的设备行 ID 会进入遥测 | 钥匙串里的项被删后重建 | `desktop.md` §3.4 |
-| `userID` | CLI | 随机 64 位十六进制 | `~/.claude.json` | 事件流、实验配置、模型请求的 `device_id` | 删除该字段 | `cli.md` §3 |
-| `machineID` | CLI | 随机 64 位十六进制 | `~/.claude.json` | 只用于 Datadog 错误追踪（默认关） | 删除该字段 | `cli.md` §3 |
-| `apiBaseUrlHost` | CLI | `ANTHROPIC_BASE_URL` 的域名部分 | 环境变量 | 实验配置请求（明文） | 设 `DISABLE_GROWTHBOOK=1` | `cli.md` §5.2 |
+| `userID` | CLI | 随机 64 位十六进制 | `~/.claude.json` | 事件流、实验配置、模型请求的 `device_id` | 删除该字段 | `cli-mac.md` §3 |
+| `machineID` | CLI | 随机 64 位十六进制 | `~/.claude.json` | 只用于 Datadog 错误追踪（默认关） | 删除该字段 | `cli-mac.md` §3 |
+| `apiBaseUrlHost` | CLI | `ANTHROPIC_BASE_URL` 的域名部分 | 环境变量 | 实验配置请求（明文） | 设 `DISABLE_GROWTHBOOK=1` | `cli-mac.md` §5.2 |
 | `account_uuid` | 三端 | 登录后由服务端下发 | 各端的本地存储 | 各端事件与 API | 换账号 | 各篇 |
 
 ---
@@ -347,7 +347,8 @@ export CLAUDE_CODE_DISABLE_GIT_INSTRUCTIONS=1
 | 文档 | 覆盖范围 |
 |---|---|
 | [`telemetry/desktop.md`](telemetry/desktop.md) | 桌面端：四条通道、标识符与设备注册、开关、桌面端如何配置 CLI 子进程、提示词 / 请求头 / 日志包中的指纹、原生模块 |
-| [`telemetry/cli.md`](telemetry/cli.md) | CLI：第一方判定、通道 A–I、标识符、上行字段、第三方 provider 暴露面、开关矩阵 |
+| [`telemetry/cli.md`](telemetry/cli.md) | CLI（linux-x64 活文档）：素材与复现、锚点迁移表、版本变动记录（基线 2.1.301） |
+| [`telemetry/cli-mac.md`](telemetry/cli-mac.md) | CLI（darwin-arm64 2.1.283 冻结）：第一方判定、通道 A–I、标识符、上行字段、第三方 provider 暴露面、开关矩阵 |
 | [`telemetry/linked.md`](telemetry/linked.md) | 桌面端与 CLI 的关联：分场景判定、出口 IP 关联、已证伪的机制、切断措施 |
 | [`telemetry/desktop-event-catalog.md`](telemetry/desktop-event-catalog.md) | 桌面端 722 个事件名的逐条清单（数据附录） |
 | [`telemetry/android.md`](telemetry/android.md) | Android：五条通道、Sift 设备指纹、身份锚点、同意门控、披露情况、攻击面 |

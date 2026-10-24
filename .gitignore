@@ -12,6 +12,7 @@ archive/
 # 解包树、切分模块、反编译源、原生转储只存在于本地工作树；
 # 重建规则见 AGENTS.md 的 Reproduction Path 一节。
 cli/
+cli-linux/
 desktop/
 telemetry/native/
 
@@ -20,4 +21,6 @@ claude.apk*
 *.xapk*
 android/
 
+# iOS 素材
 *.ipa
+ios/

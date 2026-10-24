@@ -6,7 +6,7 @@
 
 **平台范围**：素材只覆盖 macOS 构建；代码内含 Windows 分支（注册表策略、MSIX 包路径等），但各平台的实际安装形态与卸载行为不在本仓库内，相关推断以此为前置。
 
-**范围**：Desktop 自身进程的出站流量、持久标识符、上行字段与关断开关。CLI 见 `cli.md`；两端关联见 `linked.md`；Android 见 `android.md`。
+**范围**：Desktop 自身进程的出站流量、持久标识符、上行字段与关断开关。CLI 见 `cli-mac.md`；两端关联见 `linked.md`；Android 见 `android.md`。
 
 **标注约定**：`[Observed]` = 有原文/行号证据；`[Inference]` = 由代码推出，并写明所依赖的前提。
 
@@ -292,7 +292,7 @@ CLAUDE_CODE_DESKTOP_APP_VERSION: n.type === "3p" ? "" : a.app.getVersion(),
 ...(e.localAgent && { CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST: "1" }),
 ```
 
-- `CLAUDE_CODE_DESKTOP_APP_VERSION` 的存在，正是 CLI 侧 `Lhn()` 门控 `anthropic-client-platform: desktop_app` 注入的来源（见 `cli.md` §4.3）。
+- `CLAUDE_CODE_DESKTOP_APP_VERSION` 的存在，正是 CLI 侧 `Lhn()` 门控 `anthropic-client-platform: desktop_app` 注入的来源（见 `cli-mac.md` §4.3）。
 - 运行期还会热推 token：`pushCcdTokenToSession` → `enqueueControl({type:"update_environment_variables", variables:{CLAUDE_CODE_OAUTH_TOKEN}})`。
 - 3p 分支额外注入的 `DISABLE_*` / `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC` 见 §4。
 - **CLI 在派生子进程时会剥掉入口标记**：当环境里的 `CLAUDE_CODE_ENTRYPOINT` 取值为 `claude-vscode`、`claude-desktop` 或 `claude-desktop-3p` 之一时，该变量在子进程环境中被删除，同一处还按大小写不敏感地剥掉 `CLAUDE_CODE_SAFE_MODE`、`CLAUDE_CODE_SIMPLE`、`CLAUDE_CODE_RESTRICTED`。因此 Desktop 注入的入口标记只作用于被直接拉起的那一层进程，不向更下层的子进程传递（`grep -o 'O=new Set(\["claude-vscode","claude-desktop","claude-desktop-3p"\])'`）。
@@ -343,7 +343,7 @@ SSH 远程会话的环境变量另做一次过滤：当 `OTEL_EXPORTER_OTLP_ENDP
 - 替换上下文还包含账号邮箱（`{{emailAddress}}` 取登录账号的邮箱地址）。用户选中的文件夹以宿主绝对路径写入：host 模式下每项渲染为 `Folder: <宿主路径>`，整段填入 `{{userSelectedFolders}}`。宿主文件系统被挂载且非 host-loop 模式时，prompt 追加 `Exploring the host filesystem` 一节，说明只读索引挂在 `<cwd>/mnt/.host-home`，并以 `host_fs_skeleton` 段列出宿主家目录下的文件与目录结构。
 - Desktop **强制 `TZ=<宿主时区>` 注入 CLI 子进程**——在终端里改 `TZ` 对 Desktop 拉起的会话无效。
 - `CLAUDE_CODE_WORKSPACE_HOST_PATHS` 进 env，并被 CLI 用作 OTel 属性 `workspace.host_paths`。
-- CLI 侧的 `# Environment` 块无时区/locale/用户名，但 **cwd 是原文**（中文用户名路径会随之上行）；时区另经两处注入（`mcp_datetime_parse` 的 `Local timezone: +08:00` 与 routines skill）。会话上下文的 `gitStatus` 段还会带上分支名、`git status` 文件名、近 5 条 commit 标题、`git config user.name` 与账号邮箱，见 `cli.md` §4.4。
+- CLI 侧的 `# Environment` 块无时区/locale/用户名，但 **cwd 是原文**（中文用户名路径会随之上行）；时区另经两处注入（`mcp_datetime_parse` 的 `Local timezone: +08:00` 与 routines skill）。会话上下文的 `gitStatus` 段还会带上分支名、`git status` 文件名、近 5 条 commit 标题、`git config user.name` 与账号邮箱，见 `cli-mac.md` §4.4。
 
 `[Observed]`（复验：`grep -rl 'currentTimezone' desktop/main-process-readable/`、`grep -r 'CLAUDE_CODE_WORKSPACE_HOST_PATHS' desktop/main-process-readable/`）
 
@@ -354,7 +354,7 @@ SSH 远程会话的环境变量另做一次过滤：当 `OTEL_EXPORTER_OTLP_ENDP
 - **`cf_ray`**：来自响应头，Desktop **剥掉 `-XXX` 机房后缀**后上行（CLI 侧则连后缀一起带——两端归一化不对称，见 `linked.md`）。
 - **`anthropic-client-*` 注入**：由默认 session 的 `onBeforeSendHeaders` 注入，含 `anthropic-client-device-class`、`anthropic-client-total-memory-gb`——**这是 Desktop 唯一自报机型/内存的地方（粒度是档次，不是精确值）**。
 - 同一处理器还注入 `anthropic-client-os-platform`（`process.platform`）、`anthropic-client-os-version`（系统版本）与固定值 `anthropic-desktop-topbar: 1`，并从环境变量 `CLAUDE_EXTRA_HEADERS_TOKEN` 解码一批头（三段点分 JWT，首段毫秒时间戳、次段 base64 头 JSON、末段以内嵌公钥验签，过期或验签失败即整批丢弃）。`anthropic-desktop-topbar` 与这批 JWT 头只对第一方 host 注入。`anthropic-client-os-platform`/`-os-version` 的范围略宽：在非第一方分支里，处理器还会对 `api.anthropic.com`、`api-staging.anthropic.com`、`api.claude.ai` 三个主机补上同一批客户端头（不含 topbar 与 JWT）。
-- **`ANTHROPIC_CUSTOM_HEADERS` 会把自定义头带出去**：Desktop 把静态头与被解析出的凭据头合并，按 `k: v` 逐行拼成字符串写进该环境变量交给子 CLI（`kGt(staticHeaders, resolvedHeaders)` → `wGt`），子 CLI 再把这些值当作**真实请求头**发出。因此在 Desktop 或托管配置里设置的自定义头，其**值会原样到达 Anthropic**；而事件侧并不携带该头的值或存在性——`custom_headers` 这个布尔在全部 CLI 模块中只出现一次（即配置指纹对象 `yN()` 的定义处），且该对象只挂在本机日志上，桌面侧则 0 命中（见 `cli.md` §4.3）。
+- **`ANTHROPIC_CUSTOM_HEADERS` 会把自定义头带出去**：Desktop 把静态头与被解析出的凭据头合并，按 `k: v` 逐行拼成字符串写进该环境变量交给子 CLI（`kGt(staticHeaders, resolvedHeaders)` → `wGt`），子 CLI 再把这些值当作**真实请求头**发出。因此在 Desktop 或托管配置里设置的自定义头，其**值会原样到达 Anthropic**；而事件侧并不携带该头的值或存在性——`custom_headers` 这个布尔在全部 CLI 模块中只出现一次（即配置指纹对象 `yN()` 的定义处），且该对象只挂在本机日志上，桌面侧则 0 命中（见 `cli-mac.md` §4.3）。
 - **`egressProxyUrl`（托管代理）不上报**：配置项标 `redact: "hostname"`，无任何遥测字段引用它。
 - **CCR（远程 Code 会话）通道**的若干请求在头中标记 `anthropic-client-feature: ccr`，并随调用点附 `anthropic-beta: ccr-byoc-2025-07-29` 或 `ccr-triggers-2026-01-30` 与 `x-organization-uuid`。该标记属会话通道，不在遥测链路上。
 - **不支持出站客户端证书**。

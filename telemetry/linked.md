@@ -2,7 +2,7 @@
 
 **本篇回答的问题**：在同一台机器上同时使用 Claude Desktop 与 Claude Code CLI 时，服务端是否存在可用数据将两端关联；哪些机制成立、哪些常被误认为成立；以及需要切断时应采取哪些措施。
 
-**素材**：A 端 = Claude Desktop 2.9939.2（`desktop/main-process-readable/*.js`，别名 `DZ`/`CB`/`PRE`/`9hg`）；B 端 = Claude Code CLI 2.1.283（`cli/modules/mod-NNNN.js`，单行大文件，用 grep 串定位）。两端各自的通道与标识符见 `desktop.md` 与 `cli.md`。
+**素材**：A 端 = Claude Desktop 2.9939.2（`desktop/main-process-readable/*.js`，别名 `DZ`/`CB`/`PRE`/`9hg`）；B 端 = Claude Code CLI 2.1.283（`cli/modules/mod-NNNN.js`，单行大文件，用 grep 串定位）。两端各自的通道与标识符见 `desktop.md` 与 `cli-mac.md`。
 
 **标注约定**：`[Observed]` = 有原文/行号证据；`[Inference]` = 由代码推出，并写明前提；`[不可静态判定]` = 依赖服务端下发的门控状态或运行时的网络配置，静态读代码无法定论。
 
@@ -70,7 +70,7 @@ BYOK 下主窗口 URL 为 `app://localhost`（本地 SPA），不加载 claude.a
 
 因此一条记录即可完成机器、账号与 CLI 会话三者的关联。该路径不经过 GrowthBook 门控，关闭 CLI 遥测亦无法阻止，因为记录由 Desktop 自身发出。
 
-另有一条独立的绑定位于推理路径上：CLI 每次 `/v1/messages` 的请求体都携带 `metadata.user_id`，其中 `device_id` 取该进程实际使用的 `userID`。在 Desktop 拉起的会话中，若 `sha256(ant-did)` 的播种生效，`device_id` 即为该值，与同一请求内的 `account_uuid` 构成安装与账号的直接绑定。该绑定不经过任何遥测通道，同样无法用遥测开关阻止（见 `cli.md` §4.4）。
+另有一条独立的绑定位于推理路径上：CLI 每次 `/v1/messages` 的请求体都携带 `metadata.user_id`，其中 `device_id` 取该进程实际使用的 `userID`。在 Desktop 拉起的会话中，若 `sha256(ant-did)` 的播种生效，`device_id` 即为该值，与同一请求内的 `account_uuid` 构成安装与账号的直接绑定。该绑定不经过任何遥测通道，同样无法用遥测开关阻止（见 `cli-mac.md` §4.4）。
 
 ### 3.2 `sha256(ant-did)` → CLI `userID` 种子 —— 设计上存在的桥，受多重前提限制
 

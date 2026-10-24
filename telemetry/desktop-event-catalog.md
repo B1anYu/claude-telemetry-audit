@@ -35,7 +35,7 @@
 | `device_registry_*` | 2 | 设备注册（TPM 探测不可用）。 |
 | `builtin_websearch_*` | 1 | 内置 WebSearch 工具调用。 |
 | `ssh_terminal_*` | 1 | SSH 终端哨兵超时。 |
-| `tengu_*` | 10 | **不是 Desktop 自己的事件**：内嵌 Claude Code CLI 代码（chunk `CHNweogn` / `DAdPDze6`）的 analytics，走 CLI 自己的 sink（`sink.logEvent`），见 `cli.md` §2 A。 |
+| `tengu_*` | 10 | **不是 Desktop 自己的事件**：内嵌 Claude Code CLI 代码（chunk `CHNweogn` / `DAdPDze6`）的 analytics，走 CLI 自己的 sink（`sink.logEvent`），见 `cli-mac.md` §2 A。 |
 
 ## desktop (431)
 
