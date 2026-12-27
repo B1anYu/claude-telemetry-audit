@@ -416,7 +416,10 @@ Claude Desktop 20.3155.1 (Electron 45.8.2 主进程 + ion-dist.asar SPA)
 - GPO 托管策略键 `SOFTWARE\Policies\Claude`；
 - 云盘同步检测注册表键（`SyncRootManager`、`Google\DriveFS`、`Box`，`EXN:80827-80878`）；
 - 原生绑定名 `read_windows_proxy_setting`、`query_windows_event_log`、`query_windows_service_state`、`get_hcs_status`、`enumerate_network_drives_async`、`user_dpapi_*`（在 macOS 构建中多落于 `Not implemented on darwin` 桩分支）及 `disableWslSessions` 配置项；
-- **关键边界**：§3.1 发现的物理硬件码路径（`readMacPlatformUuid` → `IOPlatformUUID` → `machine_id`）在 JS 与原生层均明确以 `platform === "darwin"` 门控（`EXN:248500,250003`）。Windows 版 Claude Desktop 是否存在对应的 `MachineGuid` 或 SMBIOS UUID 实现，**须直接审计 Windows 安装包后才能定论**。`[Observed]`
+- **关键边界**：§3.1 发现的物理硬件码路径（`readMacPlatformUuid` → `IOPlatformUUID` → `machine_id`）在 JS 与原生层均明确以 `platform === "darwin"` 门控（`EXN:248500,250003`）。`[Observed]`
+- **社区 Windows 11 真机补充核验**（由 [@Yangmills-real](https://github.com/Yangmills-real) 于 [Issue #2](https://github.com/B1anYu/claude-telemetry-audit/issues/2) 提供，属独立社区实测而非本仓 macOS DMG 素材树直接观测）：
+  - **VPN 与代理**：确认 macOS 的 `ifconfig`/`scutil`/`bootpd` 探测在 Windows 未触发；Windows 原生模块 `claude-native-binding.node` 包含 `src\proxy_setting.rs` / `WinHttpGetIEProxyConfigForCurrentUser`，与 macOS 侧看到的 `read_windows_proxy_setting` 绑定吻合（仅用于系统代理读取）。
+  - **Windows `20.3155.1.0` 原生 `.node` 补扫**（`claude-native-binding.node`，`14.72 MB`）：字符串扫描命中 `read_windows`（1 次）、`proxy_setting`（2 次），而 `MachineGuid` / `SMBIOS` / `UUID` / `machine_id` / `landfill` / `sentry` 均为 **0 命中**。字符串层面证实截至 `20.3155.1.0`，macOS 新增的物理 `IOPlatformUUID` 读取尚未同步至 Windows 原生 `.node`；至于错误上报迁移至 `claude.ai/api/landfill/desktop/v1`，本仓已确认其位于跨平台共享的 Electron JS 层（`index.pre.js`），因此不会出现在 `.node` 二进制中。Windows 安装包内的 `app.asar` 全量核对及安装/卸载行为仍待独立完整解包审计。
 
 ---
 
@@ -440,6 +443,6 @@ Claude Desktop 20.3155.1 (Electron 45.8.2 主进程 + ion-dist.asar SPA)
 相比 `2.9939.2`，原生 `.node` 静态分析与本地 SPA `ion-dist.asar` 两项历史缺口**现已补齐**。当前剩余静态边界如下：
 
 - **`umberFinch`（`resources/umber-finch.bin`）动态运行载荷**：本审计已完整查明其触发门控（GB `4002574122`）、全部输入字段（`d1–d226`、Apple `DeviceCheck`/`AppAttest`、5 秒 `input-event` 计数）与目标端点，但服务端下发的挑战向量 `v` 实际启用哪些位以及最终上传载荷的动态包体，需在真实 1p 账号运行时抓包才能确认。
-- **Windows 构建对等性**：Windows 版是否存在对应 `IOPlatformUUID → machine_id` 的 `MachineGuid`/SMBIOS UUID 实现，以及安装/卸载对 `ant-did` 的清理行为，须获取 Windows 安装包另行审计（§8）。
+- **Windows 构建完整审计**：社区在 Windows `20.3155.1.0` 上对 `claude-native-binding.node` 的字符串补扫已初步证实原生层尚未引入 `MachineGuid`/SMBIOS UUID 对等实现（§8），但 Windows 安装包内 `app.asar` 的全量核对以及安装/卸载对 `ant-did` 的清理行为仍待独立完整解包审计。
 - **Chrome 扩展源码**：不在本 DMG 内，扩展实例 `deviceId` 的生成逻辑未核实。
 - **服务端数据关联**：服务端是否跨表关联 `machine_id`（`IOPlatformUUID` HMAC）、`device_check_token` 与 `ant-did`，属服务端黑盒，静态分析不可判定。

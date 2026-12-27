@@ -358,5 +358,6 @@ export CLAUDE_CODE_DISABLE_GIT_INSTRUCTIONS=1
 - **无关联与商标声明**：本项目为独立开源安全研究，与 Anthropic PBC 及其关联实体没有任何附属、赞助、授权或背书关系。"Claude"、"Anthropic" 及相关标识均为 Anthropic PBC 或其各自合法权利人的商标或注册商标。
 - **合规与无专有代码**：本项目恪守安全研究与开源社区伦理，**不包含、不托管、亦不分发任何受版权保护的官方专有二进制制品、解包文件树或反编译源代码**。报告中的所有结论均基于官方公开发布的安装介质，并可通过公开规则独立复现与核验。
 - **风险自负**：本项目提及的所有配置指令、环境变量修改、分流路由规则及自研分析工具仅供技术参考。使用者在复验审计或应用加固方案时，应自行评估风险并确保符合所在国家/地区的法律法规及相关产品服务条款。因参考或使用本项目内容而导致的任何直接或间接后果（包括但不限于账号异常、服务受限、网络故障或数据损失），本项目作者及贡献者概不承担任何法律责任。
+- **社区贡献与鸣谢**：感谢 [@Yangmills-real](https://github.com/Yangmills-real) 提供 Windows 11 真机核验及 Windows Desktop `20.3155.1.0` 原生模块补扫数据（见 [Issue #2](https://github.com/B1anYu/claude-telemetry-audit/issues/2) 与 [`telemetry/desktop.md`](telemetry/desktop.md) §8）。
 - 本项目接受 LINUX DO 社区监督与反馈：[LINUX DO](https://linux.do)
 - **许可证**：文档采用 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/deed.zh-hans)，工具代码采用 [MITNC-1.0](LICENSE)（MIT + NO CLAUDE License，来源 [the-shop/mitnc](https://github.com/the-shop/mitnc/blob/main/versions/MITNC-1.0/LICENSE)）。
