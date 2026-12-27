@@ -2,9 +2,12 @@
 
 **本篇回答的问题**：在同一台机器上同时使用 Claude Desktop 与 Claude Code CLI 时，服务端是否存在可用数据将两端关联；哪些机制成立、哪些常被误认为成立；以及需要切断时应采取哪些措施。
 
-**素材**：A 端 = Claude Desktop 2.9939.2（`desktop/main-process-readable/*.js`，别名 `DZ`/`CB`/`PRE`/`9hg`）；B 端 = Claude Code CLI 2.1.283（`cli/modules/mod-NNNN.js`，单行大文件，用 grep 串定位）。两端各自的通道与标识符见 `desktop.md` 与 `cli-mac.md`。
+**素材与版本基线**：
+- **A 端（Desktop）**：Claude Desktop **20.3155.1**（macOS 通用 Electron `45.8.2` 构建，官方 `Claude.dmg` `sha256 = 4b4a53ddcb87600bd85201cc1c5a4bc753b8c41355cef050890aa7fb9c8d127e`，主进程格式化基准 `prettier@3.9.9 --print-width 100`，chunk 别名 `EXN = index.chunk-exn09lut.js`、`O4S = index.chunk-o4sgrbzk.js`、`PRE = index.pre.js`，含随包内嵌本地 SPA `ion-dist.asar`）。
+- **B 端（CLI）**：Claude Code CLI **2.1.358**（官方 Bun `1.5.0` `BUNAOT01` AOT 制品：`linux-x64` `sha256 = b4867406bbf4053e627d466a46dde08b509962e4f0cd240deefc08ed440617d5` 与 `darwin-arm64` `sha256 = 82c0947e258f28cc8531d6d37fb367f06f2731c9bc06368a54038250c34b8d89`，结合本地回环代理隔离实测抓包；旧 `2.1.283` 冻结审计见 [telemetry/cli-mac.md](cli-mac.md)，活文档见 [telemetry/cli.md](cli.md)）。
+- 两端各自的完整通道与标识符详见 [telemetry/desktop.md](desktop.md) 与 [telemetry/cli.md](cli.md)。
 
-**标注约定**：`[Observed]` = 有原文/行号证据；`[Inference]` = 由代码推出，并写明前提；`[不可静态判定]` = 依赖服务端下发的门控状态或运行时的网络配置，静态读代码无法定论。
+**标注约定**：`[Observed]` = 有原文、行号、二进制字面量或本地回环抓包实测证据；`[Inference]` = 由 `[Observed]` 前提推出并写明依赖；`[不可静态判定]` = 依赖服务端下发的门控状态或运行时网络规则。
 
 ---
 
@@ -12,17 +15,21 @@
 
 | 场景 | 能否关联 | 依据 |
 |---|---|---|
-| Desktop 已登录，且在 Desktop 内拉起 Code/Cowork 会话 | 能够关联；不受遥测开关限制 | 同一条事件同时带 `install_id`、`account_uuid` 与 `cli_session_id`；同一 OAuth token 被注入子进程；推理请求体的 `metadata.user_id` 另带 `device_id` 与 `account_uuid` |
-| Desktop BYOK / 未登录，CLI 在独立终端运行 | 唯一的机械 join 是出口 IP 加时间窗 | 取决于 Clash 等分流工具是否把两端置于同一出站节点 |
-| Desktop 部署形态为 hybrid、3p + provider=anthropic + interactive，或管理员把托管配置的 `telemetry.orgUuid` 填成真实 org UUID | 账号级 / 组织级关联 | 该形态下 `auth.organization_uuid` 是真实 org UUID，可与 CLI 的 org 对齐 |
-| Desktop 已登录，且两端同时存在同名插件 / 技能 / 市场 | 条件式；需服务端计算 | CLI 明文上传名称，Desktop 上传无盐 31 乘子滚动哈希，服务端可按同一算法重算比对（§3.6） |
+| Desktop 已登录，且在 Desktop 内拉起 Code/Cowork 会话 | **能够关联；不受遥测开关限制（且较旧版更紧密）** | 同一条 `desktop_ccd_*` 事件同时带 `install_id`、`account_uuid` 与 `cli_session_id`；同一 OAuth token 热注入子进程；`20.3155.1` 的 GB 门 `2220415149` 现已有静态默认 `value: !0`，且新增向 `<userData>/one-shot-config/.claude.json` 播种 `sha256(ant-did)`；CLI `2.1.358` 侧带 `anthropic-client-platform: desktop_app` 与 **`x-cowork-enrollment`**，并在 `/v1/messages` 请求体 `metadata.user_id` 携带 `device_id` + `account_uuid` `[Observed]` |
+| Desktop 已登录（Cowork 设备注册）+ 独立终端 CLI **且用户显式开启 `OTEL_RESOURCE_INCLUDE_HOST=1`** | **可经同一物理 `IOPlatformUUID` 关联（非默认）** | Desktop `20.3155.1` 新增读取 macOS 物理 `IOPlatformUUID` 并上报 `machine_id = HMAC-SHA256(IOPlatformUUID.toLowerCase(), "linked-computer:" + accountUuid)[:32]`；CLI `2.1.358` 新增 opt-in 开关 `OTEL_RESOURCE_INCLUDE_HOST=1`，开启后 macOS 读同一 `IOPlatformUUID` 进 OTel `host.id`（默认关闭，实测线缆上 `host.id` 100% 缺席）`[Observed]` |
+| Desktop BYOK / 未登录 + CLI 在独立终端运行（默认配置） | **唯一机械 join 仍是出口 IP 加时间窗**（但两端的默认出站漏流比旧版更明确） | 仍无共享硬件/账号/安装键；但 Desktop `20.3155.1` 的崩溃/错误已迁往 `claude.ai/api/landfill/desktop/v1`（旧 `sentry.io` 分流规则失效），且 CLI `2.1.358` 在 **OAuth 订阅 BYOK** 下即便设置 `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1` 仍直连 `api.anthropic.com/api/oauth/profile` 并向第三方中继注入明文 `userEmail` `[Observed]` |
+| Desktop 部署形态为 hybrid、3p + provider=anthropic + interactive，或托管配置 `deploymentOrganizationUuid` 填成真实 org UUID | **账号级 / 组织级关联** | `auth.organization_uuid` 为真实 org UUID，可与 CLI 的 org 对齐；hybrid 3p 下 `20.3155.1` 还新增 `/v1/desktop/orgs/<org>/usage_metrics` 携带 `install_id` `[Observed]` |
+| Desktop 已登录，且两端同时存在同名插件 / 技能 / 市场 | **条件式；需服务端计算** | CLI `2.1.358` 实测仍明文上报 `plugin_name`/`marketplace_name`/`skill_name`，Desktop 仍用无盐 31 乘子滚动哈希（`Roe`），服务端可按同一 org 前缀重算比对（§3.6）`[Observed]` |
 
-以下两个常见前提在本仓库中均被证伪：
+### 0.1 相比旧基线（`Desktop 2.9939.2 + CLI 2.1.283`）的五项核心变化
 
-1. 「BYOK / 从未登录意味着 Desktop 未连接过 Anthropic」不成立。一个从未登录的 BYOK Desktop，在默认配置下仍会发出三条携带 `install_id` 的请求（§1），其开关默认值均为发送。
-2. 「使用海外时区并清理中文特征即可隔离两端」对 CLI 层没有作用。CLI 的上行载荷中不含 timezone / locale 字段，而持续暴露中国环境的是 Desktop 侧（Sentry 的 `contexts.culture{locale,timezone}`）。
+1. **物理硬件码逆转但默认仍不跨端直连**：Desktop `20.3155.1` 现已读取 macOS `IOPlatformUUID`（`claude-native-binding.node` 链接 `IOKit`）并派生 `machine_id` 上行 `cowork/remote_devices`；CLI `2.1.358` 新增 `OTEL_RESOURCE_INCLUDE_HOST=1` 才上行 `IOPlatformUUID`/`/etc/machine-id` 到 OTel `host.id`（默认关闭且实测 0 上行）。因此**默认独立终端 + BYOK 未登录 Desktop 仍不存在硬件码直连**，但在登录后/开启 OTel host 属性时已出现共享物理根。
+2. **BYOK 本地 SPA 出站升级为 `[Observed]`**：Desktop `20.3155.1` 随包内嵌 `186 MB` `ion-dist.asar`，静态实证其确会调用 `/api/event_logging/v2/batch` 与 `/api/v2/rum`，经主进程 `app://localhost` 处理器转发到 `claude.ai`（除非托管开关关闭）。
+3. **防火墙分流面变化**：Desktop 弃用 `*.ingest.us.sentry.io`，全部错误与崩溃直连 **`https://claude.ai/api/landfill/desktop/v1`**；Desktop 新增 1p 网页同意拒收（`anthropic-consent-preferences`/GPC）但**在 3p/BYOK 下完全无效**。
+4. **CLI `2.1.358` OAuth 订阅 BYOK 存在不可关断漏流**：本地回环抓包实证显示，API Key BYOK 设 `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1` 后直连 `api.anthropic.com` 降为 **0**；但 **OAuth 订阅 BYOK** 即使同时设该开关，仍强发 `GET https://api.anthropic.com/api/oauth/profile`（带 `Authorization: Bearer`），且在每条发往第三方中继的 `/v1/messages` 首条消息中注入明文 `<system-reminder># userEmail`！
+5. **macOS 跨产品配置耦合新增**：CLI `2.1.358`（`darwin-arm64`）会直接读取 Desktop 的 MDM 文件 `/Library/Managed Preferences/com.anthropic.claudefordesktop.plist`（用于 Cowork 云会话策略），且 Desktop `20.3155.1` 新增 `~/.claude/state/unattended-serving-consent.json`（含本机主机名与 `IOPlatformUUID` 截断哈希）。
 
-关于「Desktop 上传的第三方 provider 明文（`inference_host`）能否与 CLI 的官方账号关联」：服务端可以看到该安装使用了某个第三方 provider（`inference_host` + `install_id` + `os_build`/`cpu_model`），但代码中不存在任何字段把 `install_id` 与 CLI 侧的 `account_uuid` 连接起来。可用的桥只有四条：IP 与时间，在 Desktop 内启动 CLI，`sha256(ant-did) → userID` 种子（后者只写入 Desktop 的私有会话目录，独立终端读取不到），以及名称哈希的服务端重算（§3.6，需要 Desktop 已登录且两端存在同名物件）。
+关于「Desktop 上传的第三方 provider 明文（`inference_host`）能否与 CLI 官方账号关联」：`20.3155.1` 虽删除了 `inference_base_url`，但仍每条一方事件明文发送 `inference_host` + `install_id` + 硬件画像；在未登录 BYOK 场景下，代码中依然没有任何字段把 `install_id` 与独立终端 CLI 的 `account_uuid` 直接连接。成立的桥限于：出口 IP + 时间窗、在 Desktop 内启动 CLI、`sha256(ant-did) → userID` 种子（仅写入 Desktop 私有会话目录与 `one-shot-config`，独立终端读不到），以及登录后才存在的名称哈希重算或 `IOPlatformUUID` 交集。
 
 ---
 
@@ -30,35 +37,34 @@
 
 | # | 请求 | 携带标识符 | 门控（默认值 = 发送） |
 |---|---|---|---|
-| 1 | `POST https://claude.ai/api/event_logging/v2/batch` | `install_id`(=ant-did)、`app_session_id`、`os_version/os_release/os_build/cpu_model/total_memory/device_class`、`inference_provider` / `inference_host`（明文）/ `inference_base_url`、`user_id="anonymous"` | `!telemetry.disableNonessential`（默认 false）；3p 下凭据门 `$in()` 恒返回 `{kind:"none"}`，即以无凭据方式发送 |
-| 2 | `GET https://api.anthropic.com/api/desktop/<platform>/<arch>/<feed>/update?device_id=<ant-did>&version=…&os_version=…` | `device_id` = ant-did，明文置于 URL | `disableAutoUpdates`（默认 false），无 3p 跳过分支 |
-| 3 | Sentry ingest `*.ingest.us.sentry.io`（DSN 与 1p 相同、硬编码） | `user.id` = ant-did、`contexts.culture{locale, timezone}`、`os.kernel_version`、breadcrumbs（控制台文本与路径） | `!telemetry.disableEssential && !CI`；3p 下闸门为 `thirdParty → "open"`，立即发送，没有 1p 的 hold 阶段 |
-| 4 | `GET https://downloads.claude.ai/model-catalog/v1/catalog.json`（5–15 分钟轮询） | 无标识符（`credentials:"omit"`） | 3p 专属，默认启用 |
+| 1 | `POST https://claude.ai/api/event_logging/v2/batch` | `install_id`(=ant-did)、`app_session_id`、`os_version/os_release/os_build/cpu_model/total_memory/device_class`、**`inference_provider` / `inference_host`（明文）/ `inference_host_kind`**、`credential_form`、`user_id="anonymous"`（注：`inference_base_url` 在 `20.3155.1` 已删除） | `!telemetry.disableNonessential`（默认 false）；**1p 同意拒收/GPC 在 3p 下跳过（`hy()===false`）**；3p 下凭据门恒返回 `{kind:"none"}` 无凭据发送；失败会缓存最多 20 批 / 24h 重试 |
+| 2 | `GET https://api.anthropic.com/api/desktop/<platform>/<arch>/<feed>/update?device_id=<ant-did>&version=…&os_version=…` | `device_id` = `ant-did`，明文置于 URL | `disableAutoUpdates`（默认 false），无视所有遥测开关 |
+| 3 | **`POST https://claude.ai/api/landfill/desktop/v1`**（`20.3155.1` 取代旧 `*.ingest.us.sentry.io`） | `user.id` = `ant-did`、`contexts.culture{locale, timezone}`、`os.kernel_version`、内存/GPU 上下文、breadcrumbs、Crashpad 原始 minidump | `!telemetry.disableEssential && !CI`；3p 下闸门默认 `open` 立即发送（无 1p `held` 阶段） |
+| 4 | 经 `app://localhost` 转发至 `https://claude.ai/api/event_logging/` 与 `https://claude.ai/api/v2/rum`（本地 SPA `ion-dist.asar`） | 无 claude.ai 登录 cookie；Datadog RUM 会话上下文 | `disableNonessentialTelemetry`（前者）与 `disableEssentialTelemetry`（后者）；**本版已由内嵌 `ion-dist.asar` 静态实证 `[Observed]`** |
+| 5 | `GET https://downloads.claude.ai/model-catalog/v1/catalog.json`（+ `.raw-sig.json`，5–15 分钟轮询） | 无标识符（`credentials:"omit"`） | 3p 专属，默认启用 |
 
-表中的 `inference_base_url` 取所配推理端点的 origin 加 path，主机名与路径原样上行；它不在免脱敏白名单内，而是经 `hr()` 逐条替换其中的密钥样式子串（`sk-ant-…`、JWT、云厂商凭据等）。同一事件里的 `inference_host` 与 `inference_host_kind` 属白名单，原样通过。
+**本场景下明确不触发的新通道 `[Observed]`**：
+- **`umberFinch`（`POST /api/organizations/<org>/device_check_token`）**：要求 `deployment_mode === "1p"` 且已登录有 `orgUuid`，BYOK / 未登录绝不触发。
+- **`IOPlatformUUID` 派生 `machine_id`（`POST /api/organizations/<org>/cowork/remote_devices`）**：要求已登录账号并注册远程设备，未登录 BYOK 不触发。
+- **Hybrid 3P `usage_metrics`（`/v1/desktop/orgs/<org>/usage_metrics`）**：要求 hybrid 3p 且远端托管控制台下发 `usageMetricsEnabled`，独立 BYOK 不触发。
+- **`/cdn-cgi/trace`**（设备桥时钟采样）与 **`SableOtter`**（`/account/quick_write_requests`）：均要求登录态。
+- **自托管 session host 例外**：在自托管 session host 配置下，`disableEssentialTelemetry`、`disableNonessentialTelemetry` 与 `disableNonessentialServices` 自动视为 `true`（bootstrap 前的早期错误上报与未关断的自动更新除外）。
 
-BYOK 下主窗口 URL 为 `app://localhost`（本地 SPA），不加载 claude.ai，也不写入 claude.ai cookie；`anthropic-client-*` 头注入器以 `new URL(PO()).host` 为基准，host 为 localhost 时不注入。因此「网页侧把桌面实例与账号串起来」这条路径在该场景中不存在。
-
-不过本地 SPA 仍有经 `app://` 协议处理器向 Anthropic 出站的通道。处理器把以 `/api/`、`/v1/`、`/v2/` 等前缀开头的路径转发到 `claude.ai`（打包版恒为该主机），出口清单中 `anthropic-telemetry`（`/api/event_logging/`）与 `datadog-rum`（`/api/v2/rum`）正落在该前缀内，分别受 `disableNonessentialTelemetry` 与 `disableEssentialTelemetry` 控制。本仓库不含本地 SPA 产物，无法核实它是否实际发出这两个请求，故该通道的成立以 SPA 发出对应路径为前提。`[Inference]`（依赖「本地 SPA 发出上述路径」这一未复验前提）
-
-另有三处端点经清点在本场景下不产生带标识符的请求。`https://claude.ai/cdn-cgi/trace`（`credentials:"omit"`，无自定义头）由设备桥的服务器时钟采样发出，而设备桥仅在解析出活跃 org/account 后启用，未登录时该采样不被触发。`https://mcp-proxy.anthropic.com/v1/mcp/{server_id}` 只出现在内嵌 CLI 的托管 MCP 常量表里，需要 claude.ai 账号。模型目录的签名旁文件（同 URL 追加 `.raw-sig.json`）不是独立通道：它随 `catalog.json` 在同一次抓取中取回，同样不带标识符。
-
-服务端由此可获得：一台安装的长期轨迹（`install_id`）；该安装正在使用中国区域第三方推理端点的直接证据（`inference_host` 明文加 `deployment_mode:"3p"`）；中国时区与中文环境（`culture`，绑定在 ant-did 上）；以及机型级指纹（`os_build`/`cpu_model`/`total_memory`/`device_class`，非唯一但足以跨重装重识别）。全程无需任何登录。
+同时对照 **B 端（CLI `2.1.358`）在自定义 `ANTHROPIC_BASE_URL`（BYOK）下的直连漏流（本地回环抓包实证 `[Observed]`）**：
+- **API Key BYOK（仅设 `ANTHROPIC_BASE_URL`，未设关断变量）**：仍直连 `api.anthropic.com` 发 **3 路**（`POST /api/eval/sdk-zAZezfDKGoZuXXKe` **明文泄露 `apiBaseUrlHost`**、`GET /api/directory/server-urls`、`POST /api/event_logging/v2/batch` 约 294 KB；三者均无鉴权头，不泄露 `x-api-key`）。加上 `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1` 后，对 `api.anthropic.com` 请求降为 **0**。
+- **OAuth 订阅 BYOK（仅设 `ANTHROPIC_BASE_URL`）**：直连 `api.anthropic.com` 发 **9 路**（其中 8 路带 `Authorization: Bearer`，GrowthBook 明文泄 `apiBaseUrlHost` + `accountUUID` + `organizationUUID` + `subscriptionType`）。**即便加上 `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`，仍强制向 `https://api.anthropic.com/api/oauth/profile` 发带 `Bearer` 的请求**——无法仅靠环境变量彻底静默！
 
 ---
 
 ## 2. 唯一的机械 join：出口 IP 加时间窗
 
-- A 端每个请求走 Electron 默认 session，由 Chromium 系统代理解析；A 端没有用户级代理设置，唯一的代理落点是 workspace 的 `egressProxyUrl`/`PacUrl`。
-- B 端走 undici/axios 全局 dispatcher，依赖 shell 中的 `HTTPS_PROXY` 指向本地 Clash 端口。
-- 同 IP 的条件是：Clash 处于系统代理或 TUN 模式，且规则把 A 的 `claude.ai`、`api.anthropic.com`、`*.ingest.us.sentry.io`、`downloads.claude.ai` 与 B 的 `api.anthropic.com`、`platform.claude.com` 指向同一出站节点。
-- 以下任一情况成立即断开：只开本地 HTTP 端口而未设系统代理（此时 B 走 `HTTPS_PROXY`、A 走 DIRECT）；按域名分流；按进程分流（`Claude` 与 `node`/`bun` 分属不同规则）；workspace 配置了 `egressProxyUrl` 使 A 走另一代理；将 Anthropic 域名设为 REJECT。
-
-两端还共享同一份 CDN 资源：`https://downloads.claude.ai/model-catalog/v1/catalog.json` 被双方逐字拉取，A 每 5–15 分钟轮询且凭据设为 omit，B 做条件请求只带 `If-None-Match`，两端都不带账号或安装标识。该 URL 上的两条拉取流因此只能靠源 IP 与时间接近来归并，属于同 IP 的旁证而非身份键。
-
-两端的时间尺度不对称：A 的事件批量满 50 条即冲，否则按基准 60 s 定时并乘 0.5–1.5 倍抖动（30–90 s），可配区间为 60–600 s，退出清理阶段再冲一次，更新检查约每 1 h 一次；B 的批量上限 200 条、单次超时 10 s，推理请求实时。两端时间戳均为 UTC，没有任何字段把两条时间线绑定，时间窗只能作为统计性启发。
-
-需要注意：Clash 使两端都能到达 Anthropic，也因此可能使两端共享同一出口 IP，而共享出口 IP 恰是最强的关联面。若要求匿名，分流规则必须显式设计。
+- **A 端（Desktop）**经 Electron `45.8.2` Chromium 网络栈发包，默认跟随系统代理；若托管配置下发 `egressProxyUrl`/`egressProxyPacUrl`，则固定走该代理并忽略系统代理。**注意域名变化**：A 端的错误/崩溃流量现与一方事件同落 `claude.ai`（`/api/landfill/desktop/v1`），不再经过 `*.ingest.us.sentry.io`。
+- **B 端（CLI `2.1.358`）**通过 shell `HTTPS_PROXY` 走代理。本地回环抓包实证显示，同一单文件二进制内部存在 **3 套 HTTP/TLS 栈**，全部只通告 `http/1.1`（不提 `h2`），且全部优先通告抗量子混合密钥交换 **`X25519MLKEM768`**（`['X25519MLKEM768', 'x25519', 'secp256r1', 'secp384r1']`）：
+  1. Bun 原生 `fetch`（`/v1/messages`、GrowthBook、`/api/event_logging/v2/batch`）：`JA4 = t13d1713h1_5b57614c22b0_cede769a2fb3`（ALPN `http/1.1`）；
+  2. `axios` / `node:https`（`policy_limits`、`settings`、`bootstrap`、`oauth/profile` 等辅助端点）：`JA4 = t13d1811h1_5d04281c6031_be631e386201`（ALPN `http/1.1`）；
+  3. OTel OTLP 导出器（`/v1/logs`、`/v1/metrics`）：`JA4 = t13d181000_5d04281c6031_be631e386201`（无 ALPN）。
+- **同 IP 成立条件**：代理处于系统代理或 TUN 模式，且将 A 的 `claude.ai`、`api.anthropic.com`、`downloads.claude.ai`、`releases.claude.com` 与 B 的 `api.anthropic.com`、`platform.claude.com` 导向同一出站节点。两端仍共同无鉴权拉取 `https://downloads.claude.ai/model-catalog/v1/catalog.json`，仅可作同 IP 旁证。
+- **传输层方向为分离而非合并 `[Observed]`**：A 走 Chromium/BoringSSL（支持 h2），B 的三套 Bun/node 栈均固定 `http/1.1` 且具备上述独立 JA4，同一出口 IP 上在 TLS/ALPN 层即可拆成两个独立客户端；但共享同一出口 IP 本身仍是最强的网络层归并面。
 
 ---
 
@@ -66,133 +72,116 @@ BYOK 下主窗口 URL 为 `app://localhost`（本地 SPA），不加载 claude.a
 
 ### 3.1 从 Desktop 内启动 Code/Cowork 会话 —— 最强的关联路径，不受遥测门控限制
 
-`desktop_ccd_*` 事件携带 `cli_session_id`、`cli_version`、`model` 与 token 计数，且同一条事件中同时含有 `install_id` 与 `account_uuid`；同一过程中 Desktop 把同一个 OAuth token 注入子进程（`CLAUDE_CODE_OAUTH_TOKEN`，运行期还会热推更新）。
+- A 端的 `desktop_ccd_*` 事件同时含 `install_id`、`account_uuid` 与 `cli_session_id`，且将 OAuth token 热注入子 CLI（`CLAUDE_CODE_OAUTH_TOKEN`）。
+- **CLI `2.1.358` 侧耦合面进一步显性化 `[Observed]`**：
+  - 当 Desktop 注入 `CLAUDE_CODE_DESKTOP_APP_VERSION` 或 Cowork 启动选项时，CLI `2.1.358` 在请求头中主动附加 `anthropic-client-platform: desktop_app`、`anthropic-client-version: <ver>` 与 **`x-cowork-enrollment`**（在 HIPAA taint 激活时还会主动剥离 `anthropic-beta`）。
+  - 每次 `/v1/messages` 请求体仍含 `metadata.user_id`（`device_id` + `account_uuid` + `session_id`），在 Desktop 播种生效时将 `sha256(ant-did)` 与 `account_uuid` 直接绑定在推理主通道上，任何遥测开关均无法阻止。
+  - CLI `2.1.358` 在 1p `/v1/messages` 上还新增了 `system[0]` 计费块（`x-anthropic-billing-header`，含 `cc_version`/`cc_entrypoint`/原生 XXHash64 `cch=`/`cc_prompt_id`/`cc_prev_req` 等，共 22 键）及 `x-claude-code-sandy-plover`、`x-claude-code-prev-tool-durations`、`x-claude-code-prompt-id`、`X-Claude-Code-Session-Id` 等头；这些在自定义 `ANTHROPIC_BASE_URL` 下大多自动剥离，但 `X-Claude-Code-Session-Id` 与 `metadata.user_id` 始终保留。
 
-因此一条记录即可完成机器、账号与 CLI 会话三者的关联。该路径不经过 GrowthBook 门控，关闭 CLI 遥测亦无法阻止，因为记录由 Desktop 自身发出。
+### 3.2 `sha256(ant-did)` → CLI `userID` 种子 —— 较旧版默认化并新增落点
 
-另有一条独立的绑定位于推理路径上：CLI 每次 `/v1/messages` 的请求体都携带 `metadata.user_id`，其中 `device_id` 取该进程实际使用的 `userID`。在 Desktop 拉起的会话中，若 `sha256(ant-did)` 的播种生效，`device_id` 即为该值，与同一请求内的 `account_uuid` 构成安装与账号的直接绑定。该绑定不经过任何遥测通道，同样无法用遥测开关阻止（见 `cli-mac.md` §4.4）。
-
-### 3.2 `sha256(ant-did)` → CLI `userID` 种子 —— 设计上存在的桥，受多重前提限制
-
-- 写入路径为会话私有目录：`<userData>/local-agent-mode-sessions/<accountId>/<orgId>[/agent]/<sessionId>/.claude/.claude.json`，不是全局 `~/.claude.json`（Desktop 从不把 `userID` 写入后者）。
-- 四个前提缺一不可：① GrowthBook 门 `2220415149` 为开（bundle 内无静态默认，由服务端下发）；② 会话首轮；③ 账号已解析（未登录时直接抛错并被吞掉）；④ `ant-did` 可读。
-- 独立终端 CLI 读取 `join(CLAUDE_CONFIG_DIR || homedir(), ".claude<suffix>.json")`，与上述目录无交集，因此读取不到种子，会自行生成独立的随机 64-hex 值。
-
-因此该桥在独立终端场景下不成立；只有当 CLI 由 Desktop 拉起（此时 `CLAUDE_CONFIG_DIR` 被指向会话目录）时才生效。
+- **重大变化（`2.9939.2 → 20.3155.1`）**：
+  1. GrowthBook 门 **`2220415149`** 不再是「无静态默认」，在 `EXN:231717` 显式写有 **`{ rule: "remote", value: !0 }`**（默认开启）；
+  2. 除原有会话私有目录 `<userData>/local-agent-mode-sessions/<accountId>/<orgId>[/agent]/<sessionId>/.claude/.claude*.json` 外，Desktop `20.3155.1` 新增向 **`<userData>/one-shot-config/.claude.json`**（`index.chunk-0tgssxg8.js:141-148`）写入 `userID = sha256(ant-did)`，并向子进程传 `CLAUDE_CONFIG_DIR` 与 **`CLAUDE_CODE_HOST_OWNED_CONFIG_DIR`**。
+- **边界保持不变**：Desktop 仍**从不**向全局 `~/.claude.json` 写 `userID`。独立终端启动的 CLI 读取 `join(CLAUDE_CONFIG_DIR || homedir(), ".claude<suffix>.json")`，与上述两个私有目录无交集，因而仍自行生成独立随机 64-hex `userID`。`[Observed]`
 
 ### 3.3 Desktop 内登录官方账号
 
-`auth.account_uuid` / `organization_uuid` 与 `install_id` 出现在同一事件中，构成账号级关联。本场景（从不登录）不成立。
+`auth.account_uuid` / `organization_uuid` 与 `install_id` 同现于一方事件；`20.3155.1` 在 1p 登录后还会额外触发 `umberFinch`（`POST /api/organizations/<org>/device_check_token`，带 Apple `DeviceCheck`/`AppAttest` 与 Secure Enclave 证明）与 `DeviceRegistry`（现含 ML-DSA 与 `IOPlatformUUID` 派生 `machine_id`）。本条在「从不登录」场景不成立。`[Observed]`
 
-### 3.4 真实 org 只在三种部署形态下出现
+### 3.4 真实 org 出现的形态（含新增 Hybrid 3P `usage_metrics`）
 
-- hybrid（bootstrap URL 携带真实 orgUuid）；
-- 3p + provider=anthropic + interactive（经 `/api/oauth/profile` 取得真实 org）；
-- 管理员把托管配置的 `telemetry.orgUuid`（扁平键 `deploymentOrganizationUuid`）填成真实 org UUID。
+以下三种形态仍使 Desktop 上报真实 Anthropic `organization_uuid`（可与 CLI org 对齐）：① `hybrid`；② `3p + provider=anthropic + interactive`；③ 托管配置 `deploymentOrganizationUuid` 填入真实 org UUID。
+- **`20.3155.1` 新增**：在 `hybrid` 3p 形态下，若托管控制台启用 `usageMetricsEnabled`（`public-undocumented`），Desktop 会额外向 `/v1/desktop/orgs/<orgUuid>/usage_metrics` 上报带 `"user.id": ant-did` 的用量指标，进一步绑定真实 org 与安装 ID。
+- 其余 3p 形态仍使用确定性派生的 UUIDv8 或占位全零，以及同一进程先 1p/hybrid 后切 3p 时的内存缓存残留风险（重启消失）。`[Observed]` / `[Inference]`
 
-第三种不限于诊断包：该值经 `telemetryOrgUuid()` 进入每一条常规事件的 `organization_id` 与 `auth.organization_uuid`。字面字段名 `deployment_organization_uuid` 只出现在诊断包事件、诊断包 manifest 与 renderer argv 三处，但同一配置值本身随常规事件上行，其中 argv 带的是解析后的 `telemetryOrgUuid()`，manifest 与诊断包事件带的是配置原文。判定完全取决于取值：管理员写成真实 Anthropic org UUID 时，join 在常规事件上即成立；写成自生成 UUID 或占位值时，导出诊断包同样不成立。
+### 3.5 物理硬件码（新增交集）与主机名窄口
 
-其余情况下 `organization_uuid` 不是真实 org，而是：
+这是 `Desktop 20.3155.1 + CLI 2.1.358` 最值得注意的新结构性交集：
 
-- 由 provider 配置确定性派生的 UUIDv8（`sha1(盐 ‖ "<provider>:<identity>")`，identity 视 provider 取 host+path+clientId、projectId、resource 或 ssoAccountId）；
-- 或占位常量（provider 为 anthropic/mantle 且非 interactive）。
+1. **物理硬件码 `IOPlatformUUID`（macOS）**：
+   - **Desktop `20.3155.1`**：`claude-native-binding.node` 经 `IOKit` 读取 `IOPlatformUUID`，向 `POST /api/organizations/<org>/cowork/remote_devices` 发送 `machine_id = HMAC-SHA256(IOPlatformUUID.toLowerCase(), "linked-computer:" + accountUuid)[:32]`（**跨卸载重装与清 Keychain 持久**），并向共享目录 `~/.claude/state/unattended-serving-consent.json` 写入 `SHA-256(IOPlatformUUID.toLowerCase())[:12]`。
+   - **CLI `2.1.358`**：新增 opt-in 开关 **`OTEL_RESOURCE_INCLUDE_HOST=1`**（默认关闭；本地回环抓包已证实默认配置下 `/v1/logs` 与 `/v1/metrics` 中 `host.id` 100% 缺席）。当用户同时启用 OTel 与 `OTEL_RESOURCE_INCLUDE_HOST=1` 时，macOS 经 `/usr/sbin/ioreg -rd1 -c IOPlatformExpertDevice` 读取同一 **`IOPlatformUUID`**（Linux 读 `/etc/machine-id`）与 `os.hostname()`，作为 `host.id` 与 `host.name` 上传至 OTLP collector。
+   - **关联判定**：默认配置下 CLI 不发 `IOPlatformUUID`，且 Desktop 仅在登录后注册远程设备时发 HMAC 派生值，因此**默认 BYOK 场景仍无物理硬件码关联**；但在「已登录 Desktop + 开启 `OTEL_RESOURCE_INCLUDE_HOST=1` 的 CLI」环境下，任何同时持有 OTLP `host.id` 与账号信息的后端/企业 collector 都能对同一 `IOPlatformUUID` 确定性重算 Desktop 的 `machine_id` 并完成跨端物理机对齐。`[Observed]` / `[Inference]`
+2. **主机名窄口（延续）**：
+   - CLI 的 `POST /api/auth/trusted_devices`（受 `tengu_sessions_elevated_auth_enforcement` 控制）与 Cowork 远程设备注册（`cowork/remote_devices`）均携带 `display_name: "Claude Code on <hostname> · macOS"`（Desktop 侧优先 `scutil --get ComputerName` 兜底 `os.hostname()`）；Desktop 写入 `~/.claude/state/unattended-serving-consent.json` 亦含本地 `hostname`。
 
-两种取值的共同点是没有个体区分度，且与官方账号的 UUID 无映射关系，因此不构成 join key。但派生 UUID 是「同一第三方 provider 配置」的稳定分组标签——同一 gateway 加同一 clientId 的所有用户共享该值，服务端可用它给 A 归类，仍无法连到 B。
+### 3.6 名称哈希：服务端可重算的一路（维持成立）
 
-上述形态之外，进程内的时序会额外制造一个真实 org 的瞬时来源。组织缓存 `wk` 是模块级内存变量，初值 null，只有写入没有清空：cookie 监听、`brn()` 与 `Ek()` 的第二步都会写它，而没有任何模式切换会重置它。事件的 org 取值为 `telemetryOrgUuid() ?? await Ek()`；3p 非交互且未配置组织时前者为 null，`Ek()` 的第一步会在重新解析之前直接返回缓存值。因此同一进程若先以 1p 或 hybrid 形态把真实 org 写进 `wk`，再切换到 3p，之后发出的事件仍会带上该真实 org，直到进程结束；重启后 `wk` 回到 null，残留消失。该路径与 §4 表「曾登录过官方账号」一行并不冲突：那一行描述的是全新 3p 进程（cookie 无法写入 `wk`、`Ek()` 第二步取回占位或派生值），此处描述的是同一进程内先解析出真实 org、再切换部署形态的时序。`[Inference]`（依赖两个 `[Observed]` 前提：`wk` 无清空点，且 `Ek()` 第一步先于 `orgUuidOverride()` 返回）
+- Desktop `20.3155.1` 仍使用无盐 31 乘子滚动哈希 `Roe`（`EXN:59196-59219`，**非 djb2**）加 org 前缀生成 `plugin_uid`、`plugin_id_hash`、`cli_hash`、`skill_name_hash`（要求已登录且存在 org 上下文）。
+- CLI `2.1.358` 经本地回环抓包实证，仍在 `/api/event_logging/v2/batch` 中**明文上报** `plugin_name`、`marketplace_name`、`skill_name`。
+- 两端合流后，服务端仍可在登录后用 CLI 明文名称 + org 前缀按 31 乘子重算并比对 Desktop 哈希；在未登录 BYOK 场景下不发射。`[Observed]` / `[Inference]`
 
-### 3.5 会把主机名绑定到账号的两条窄口
+### 3.7 （新增）macOS 跨产品 MDM 读取与 CLI OAuth 订阅暴露面
 
-- CLI 的 `POST /api/auth/trusted_devices` 请求体含 `display_name: "Claude Code on <hostname> · macOS"`，受远端 flag `tengu_sessions_elevated_auth_enforcement`（默认 false）约束。
-- Cowork 远程设备注册的 `display_name` 为同一字符串。
-
-这是两端唯一的主机名上行路径（没有任何请求头携带主机名），因此环境清理时需把主机名一并纳入。
-
-### 3.6 名称哈希：服务端可重算的一路
-
-Desktop 把插件与技能名称统一送入一个**无盐滚动哈希**（31 乘子、种子 0、无符号 32 位转十进制串），只在账号上下文存在时写入事件。**它不是 djb2**——djb2 用 33 乘子与 5381 种子，照 djb2 重算这四个字段会得到完全不同的值（详见本节末）。
-
-| 字段 | 取值 | 定位 |
-|---|---|---|
-| `plugin_uid` | `H("<orgId>:<pluginId>")` | `index.chunk-CwacCE28.js:1676`「`plugin_uid: t.IY(\`${r}:${n.id}\`),`」 |
-| `plugin_id_hash` | `H(orgId + pluginId)` | `index.chunk-Cb2x-E4A.js:4730`「`plugin_id_hash: s && o.pluginId ? t.IY(s + o.pluginId) : void 0,`」 |
-| `cli_hash` | `H(orgId + cliName)` | `index.chunk-Cb2x-E4A.js:4731`「`cli_hash: s && o.cliName ? t.IY(s + o.cliName) : void 0,`」 |
-| `skill_name_hash` | `H(orgUuid + skillName)` | `index.chunk-DJ7PvxxQ.js:235`「`skill_name_hash: t.IY(t.wG(a) + n),`」 |
-
-`H` 的本体是 `index.chunk-DzZc-q0x.js:5012` 的 `Roe`：循环体 `t = (t << 5) - t + e.charCodeAt(n)`，即 31 乘子；`<< 5` 减自身一步到位，容易误读成 djb2。它经同文件 `:5107` 的 `cr = Roe` 与 `:276543` 的 `exports.IY` 导出为 `IY`，而三个调用点的 `t` 都是 `require("./index.chunk-DzZc-q0x.js")`，链条据此闭合。
-
-本树另有一个**真正的 djb2**：`index.chunk-CtwayTMM.js:2441` 的 `hi`，`t = ((t << 5) + t + e.charCodeAt(n)) | 0`、种子 5381，写法是教科书的 33 乘子。但它返回 `((t % 360) + 360) % 360`，是 0–359 的**色相角**，只用于会话配色，与遥测字段无关。两者不可混用。
-
-名称本体不在其中：非官方市场的插件 id 被替换为字面量 `<plugin>@other`（`index.chunk-DzZc-q0x.js:5095`「`return ir(e) ? e : "<plugin>@other";`」），技能名被钳制在 `["my-writing-style","setup-writing-style"]` 与 `"custom"` 之内（`index.chunk-DJ7PvxxQ.js:229`「`w = ["my-writing-style", "setup-writing-style"];`」）。
-
-CLI 对同一批名称不做钳制：`plugin_name`、`marketplace_name`、`skill_name` 经 OTLP 到一方事件的桥接后按原文上行，`_PROTO_` 前缀被去掉，转换函数是恒等（`cli/modules/mod-0131.js`，`grep -o 'skill_name:s(F),plugin_name:s(L),marketplace_name:s(B)'`；该串在全部 2153 个模块中仅此一处）。
-
-两侧合起来是一条需要服务端计算的 join：服务端拿到 CLI 的明文名称后，可按同一算法（§3.6 的 `Roe`）、同一 org 前缀重算，再与 Desktop 的哈希字段比对。前提有三项：同名物件在两端同时存在；服务端能取到 Desktop 侧参与拼接的 org id 并与账号建立映射；需枚举分隔符与大小写变体。该路径不产生两端等值的字节串，与 §4 的「哈希同构」一行并不冲突——那一行说的是没有任何一对算法对同一输入给出相同输出。`[Inference]` 这四个字段要求 `getAccountContext()?.orgId` 非空，所属事件族属 lam/Cowork 域，因此在本篇中心的 BYOK 未登录场景中不发射。
+- **macOS CLI 直接读取 Desktop MDM**：静态审计证实 CLI `2.1.358`（`darwin-arm64`）不仅读 `/Library/Managed Preferences/com.anthropic.claudecode.plist`，还会读取 **`/Library/Managed Preferences/com.anthropic.claudefordesktop.plist`**（用于 Cowork 云会话策略），使 Desktop 的企业配置直接作用于独立 CLI。`[Observed]`
+- **CLI `2.1.358` OAuth 订阅模式向每条 `/v1/messages` 注入明文 `userEmail`**：静态反编译与本地回环抓包双重证实，OAuth 订阅模式下 CLI 从 `GET /api/oauth/profile` 取回账号邮箱，并在**每一次 `/v1/messages` 请求**的 `messages[0].content[0]` 中自动前置 `<system-reminder># userEmail` 明文邮箱块——**即使设置 `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`，也即使将 `ANTHROPIC_BASE_URL` 指向第三方 BYOK 中继，该明文邮箱仍会原样发往中继**！同时，开启 OTel 时每条 `/v1/logs` 与 `/v1/metrics` 亦附带明文 `user.email`、`user.account_uuid`、`user.account_id`、`organization.id`、`anthropic.plan`。`[Observed]`
 
 ---
 
 ## 4. 已证伪的关联机制
 
-以下机制经逐项查证均不成立，列出以避免过度推断。
+以下机制在 `Desktop 20.3155.1 + CLI 2.1.358` 上经复核仍不成立（含对新版变化的精确限定）：
 
 | 猜测的关联机制 | 判定 | 依据 |
 |---|---|---|
-| 共享 session / message / request / run id | 不存在 | A 确实扫描并解析 B 的 `~/.claude/projects/**/*.jsonl`（文件名即 CLI 会话 UUID，并读取 size/mtime/entrypoint/cwd/gitBranch/标题），但只用于本地 UI，不上行（`desktop-event-catalog.md` 里没有任何事件携带该 id）；唯一携带该 id 的 `desktop_ccd_cli_session_imported` 前置账号门，BYOK 未登录时永不产生。`desktop_ccd_session_list_loaded` 的 `entry_point` 只接受 `renderer_boot` 与 `reinit`，该白名单约束的是 Desktop 自身装载会话列表的入口，与终端会话的取舍无关。筛选导入候选的是另一处判断：转录里首个 `entrypoint` 落在自托管集合内即整份丢弃，集合含 Desktop 自身的 `claude-desktop`/`claude-desktop-3p`，以及 `local-agent`、`sdk-cli`、`sdk-ts`、`sdk-py`、`mcp`、`bench`、`claude-code-github-action`、`remote` 族、`claude_in_slack`、`ssh-remote`。终端 CLI 的 entrypoint 不在此列，独立终端会话因此正是该扫描的候选对象；使这些记录不上行的是该行已述的账号门与扫描本身没有对应上行事件，而不是这两个过滤器 |
-| message id | 不存在 | B 侧回传 `msg_*` 的路径是死代码（`Met()` 恒 false）；A 在 BYOK 下不调用 messages API。Desktop 另有一条上行 `msg_*` 的通道：删除 Cowork 会话时，它从该会话自身的转录里抽出 assistant 消息 id（`msg_01…`，单份转录上限 10 万条），写入 `CoworkSessionDeletionEvent` 的 `inference_log_ids`，经 `desktop.md` §2.2 所述的那条独立 POST 发出；抽取对象限于 Desktop 自己持有的会话目录，独立终端的转录不在其中，因此不构成本场景的 join。合规态下该事件的 `session_id` 收敛为 `hipaa_redacted`，`inference_log_ids` 先经 `msg_01` 形状闸过滤 |
-| 哈希同构 | 不存在（无等值字节串） | 逐算法比对：A 用 31 乘子滚动哈希（十进制、无盐；**不是 djb2**，见 §3.6 末段），B 用 `sha256(x).hex[:12]`；共享常量盐 `claude-plugin-telemetry-v1` 在 A 侧前置、B 侧后置，是陷阱而非桥；A 的 folder/host/repo 哈希带每安装随机盐。**该行仅指两端无等值字节串**；服务端用 CLI 明文重算 Desktop 哈希的一路见 §3.6。另需限定：A 侧名称类哈希（`cli_hash`/`skill_name_hash`/`plugin_uid`/`plugin_id_hash`）**不带任何盐**——事件脱敏器对它们只有一条 HIPAA 归零处理（`Lf(Bf)`，`Bf` 返回 `hipaa_redacted`），非合规态原样通过；其区分度只来自调用点自行拼在输入前的 org 前缀，因此这些哈希非密钥、可跨用户横向比对、可被字典反推。带 org 盐的重算是另一族具名键（`vpn_interfaces`/`connected_vpns`/`bridge_interfaces`/`tool_name`/`server_name`/`extension_name`/`mcp_server_keys` 等，盐的选取见 `desktop.md` §7.3），用的是**同一个函数** `Roe`，只是输入被拼上了 org 前缀——差别在字段族与输入，不在算法 |
-| 账号 / 组织同值 | 不存在（本场景） | A 侧 `user_id="anonymous"`、`auth` 整块省略、org 为派生 v8 或占位；B 侧为真实 `account_uuid`/`organization_uuid` |
-| 头级共享键 | 不存在 | UA、`Accept-Language`、`X-Stainless-*`、`anthropic-client-*`、`x-app` 全部属于单侧或同名不同值（§5） |
-| 桌面侧 `cf_ray` | 本场景不上报 | 取自桥 WS upgrade 响应，上报点要求 `state:"authenticated"`（需有效 org 与 account） |
-| 共享文件的内容级桥 | 内容不上行 | A 与 B 都会读写 `~/.claude.json`，但 A 的事件载荷是显式字面量，不含 `userID`/`machineID`/`oauthAccount`；A 新增的键（`chipLevel`/`remoteTrustGrant`）在 CLI 全模块 0 命中 |
-| 「曾登录过官方账号」的残留 | 不成立 | `current-account` 是纯内存 store，导航即 reset，重启即空；3p 下 `PO()="app://localhost"`，读取不到 claude.ai cookie。读 cookie 的那一步其实根本不会执行：`Ek()` 在第二步就返回 `orgUuidOverride()` 的值，而 `identity()` 的兜底是恒非空的占位常量；`wk` 内存缓存也只接受域与当前 `PO()` host 匹配的写入，3p 的 host 为 localhost，claude.ai 域的变更进不来。3p 下 `hipaa_origin_organization_id` 同样恒不出现，因为合规判定在 `fu() && type==="3p"` 时直接返回 `unrestricted`。磁盘另有两条不上行的账号残留：`lastKnownAccountUuid` 是持久 KV，只用于身份变更检测，事件读取路径不读它；`hybridIdentity`（键含真实 accountUuid）存在 `claude_desktop_config.json`，切回 3p 的路径只删 `hybridPointer`、不清该键，且它不是 schema 已知键，不进配置快照 |
-| CLI 侧 device-class / 内存 / CPU 型号 / 主机名 / 语言 | 0 命中 | 这些字段只存在于 Desktop 侧 |
-| Desktop 拉起的子进程经 `transcript_mirror` 回传转录 | 本素材树中无该生产者 | 该帧只在子 CLI 以 `--session-mirror` 启动时产生；该开关在 CLI 帮助文本中标为 SDK 内部并 `.hideHelp()`，由宿主进程消费，CLI 的消息类型表亦将其标为不可见。SDK 仅在调用方提供 `sessionStore` 时才加该开关，而 `desktop/main-process-readable/` 下没有任何分片配置 `sessionStore`，因此本素材树内没有该帧的 Desktop 生产者。CLI 另有一处同名不同义的 `reportMetadata({transcript_mirror:"live"\|"deferred"})`，属 remote-bridge 自身的转录拉取（`grep -o 'new ls("--session-mirror"'`） |
-
-尚存的唯一弱旁路是文件级时序：A 上报 `desktop_ccd_config_reparse{config_file_bytes, config_reparse_cause:"external"}`，B 上报 `tengu_config_stale_write{read_size, write_size, read_mtime, write_mtime}`。两者均无 id 与路径，需服务端按时间线对齐，属弱旁路而非机械键。
+| 默认独立终端的硬件 ID 直连 | **不成立（默认配置下）** | CLI `2.1.358` 对 `/etc/machine-id` 与 `IOPlatformUUID` 的本地调用（`[ScheduledTasks]` 锁文件与 `pidDomain` 存活扫描）均为 100% 本地；OTel `host.id` 须显式设 `OTEL_RESOURCE_INCLUDE_HOST=1` 才发（默认抓包实测 0 上行）。Desktop `20.3155.1` 的 `IOPlatformUUID` 派生 `machine_id` 仅在登录后注册远程设备时发送，BYOK 未登录不触发 `[Observed]` |
+| CLI 内嵌 Sentry 与 Desktop 共用错误通道 | **不成立（误报已证伪）** | CLI `2.1.358` 字符串池中的 `o1158394.ingest.us.sentry.io` 仅存在于沙箱出口白名单目录（`EGRESS_NOT_PROBED`），CLI 仍 **0 Sentry SDK**；且 Desktop `20.3155.1` 自身也已迁离 `sentry.io` 改走 `claude.ai/api/landfill/desktop/v1` `[Observed]` |
+| 共享 session / message / request id（独立终端） | **不成立** | Desktop 仍只把独立终端 `~/.claude/projects/**/*.jsonl` 用于本地扫描展示，未登录 BYOK 下不产生导入事件；Desktop 会话删除虽已拆分为 `/api/account/{cowork,claude_code_desktop}/session_deletions`，但仅提取 Desktop 自己持有的会话 `msg_*`，不涉及独立终端转录 `[Observed]` |
+| 哈希同构（两端产出等值字节串） | **不成立** | Desktop 用 31 乘子滚动哈希（`Roe`）或带每安装随机盐的 `folderTelemetryId`，CLI 用 `sha256` 截断（含 `tengu_file_operation` 的 `filePathHash` 与 64-hex `contentHash`），无等值输出（服务端重算一路见 §3.6）`[Observed]` |
+| 账号 / 组织同值（未登录 BYOK） | **不成立** | A 侧 `user_id="anonymous"`、无 `auth` 块、org 为派生 v8 或全零占位；B 侧为真实 `account_uuid`/`organization_uuid` `[Observed]` |
+| 共享 `~/.claude.json` 内容级桥 | **内容不上行** | Desktop 仍不读 CLI 的 `machineID` 或 `oauthAccount`，且仍不向全局 `~/.claude.json` 写 `userID`；仅剩原有弱文件时序旁路（`desktop_ccd_config_reparse` vs `tengu_config_stale_write`）`[Observed]` |
+| Desktop `readMacClipboardCounts` 偷偷窃取其他应用剪贴板 | **不成立** | `20.3155.1` 新增 `readMacClipboardCounts` 恰恰用于比对 `NSPasteboard.changeCount`，避开读取他应用剪贴板；剪贴板原文仅在用户主动触发 `SableOtter` Quick Write 或授权 Computer Use `read_clipboard` 时读取 `[Observed]` |
+| 曾登录官方账号的残留（重启后独立 3p 进程） | **不成立** | `current-account` 为纯内存存储，重启即空；3p 走 `app://localhost` 读不到 claude.ai cookie（同进程内切换时序残留见 §3.4）`[Observed]` |
 
 ---
 
-## 5. 两端指纹面逐项对照
+## 5. 两端指纹面逐项对照（`Desktop 20.3155.1` vs `CLI 2.1.358`）
 
-| 项 | Desktop | CLI | 判定 |
+| 项 | Desktop `20.3155.1` | CLI `2.1.358` | 判定 |
 |---|---|---|---|
-| UA | `Claude/2.9939.2 … Electron/…` | `claude-cli/2.1.283 (external, cli)` / `claude-code/2.1.283` | 客户端判别器，非 join |
-| `Accept-Language` | `zh-CN`（Electron 默认，应用从不设置） | 不发 | 单侧 |
-| `anthropic-client-device-class` / `-total-memory-gb` / `-os-version` / `-os-platform` | 发送 | 0 命中 | 单侧 |
-| `anthropic-client-platform` | `desktop_app`（仅 API 族） | 默认不发；仅 Desktop 拉起的会话经 `Lhn()` 注入为 `desktop_app` | 同名不同值 / 条件性 |
-| `x-organization-uuid` | 仅在一方事件批量 POST 上写入，且要求凭据类型为 cookie；3p 下凭据恒为 `{kind:"none"}`，故不发 | 在多个辅助端点上恒带同一 org UUID（environment providers、self-hosted pools、teleport、sessions、session-ingress、oauth org repos 等） | 同名；本场景只有 B 侧出现 |
-| `X-Stainless-OS/Arch/Runtime-Version` | 无 | 有 | 单侧 |
-| `cf_ray` | 剥掉 `-XXX` 机房后缀后上行 | 保留后缀（归一化恒等） | 两端归一化不对称：CLI 的后缀暴露出口机房 |
-| 代理字段 | 不上报（`egressProxyUrl` 标 `redact:hostname`，无遥测引用） | `https_proxy` 布尔值加 `intermediary_headers[]`（含 `x-zscaler-*`/`x-apigee-*`/`x-envoy-*` 前缀族） | 单侧 |
-| `request_id` / `switch_id` / `backend_error_code` | A 用自己的 per-request / per-session id，过形状闸或 `skipKeys` 后原样明文 | 只有 `request_id`，同为各自的请求 id；`switch_id` 与 `backend_error_code` 无同名项 | 取值来源互不相干，跨端不期待同值；A 侧推理走第三方，这类字段在 3p 下基本不产生 |
-| `device_id` | `install_id`(ant-did) / rowPk | `userID`（64-hex） | 值域不重叠 |
-| 时区 / 语言 | Sentry `culture{locale,timezone}` | 载荷无 | 不能作 join |
+| `User-Agent` | `Claude/20.3155.1 … Electron/45.8.2` | `claude-cli/2.1.358 (external, cli/sdk-cli)`、`claude-code/2.1.358`、部分批发为 `Bun/1.5.0` | 客户端判别器，非 join |
+| TLS / ALPN 指纹 | Chromium/BoringSSL（支持 h2） | 3 套栈均优先 **`X25519MLKEM768`**、固定 `http/1.1`（不提 h2），3 个固定 JA4（§2） | **分离而非归并** `[Observed]` |
+| `Accept-Language` | 系统 locale（如 `zh-CN`，Electron 默认） | 不发 | 单侧 |
+| `anthropic-client-device-class` / `-total-memory-gb` / `-os-*` | 发送（含 `-os-platform`/`-os-version`） | 仅 Bearer API 带 `anthropic-client-os`；无 device-class / memory | 单侧 / 值域不同 |
+| `anthropic-client-platform` / `x-cowork-enrollment` | `desktop_app`（仅 API 族） | 独立 CLI 为 `claude_code_cli` / `claude_code_sdk`；Desktop 拉起时变为 `desktop_app` 并附加 `x-cowork-enrollment` | 仅宿主拉起时形成显式耦合 |
+| 新增 1P 遥测/采样头 | 无 | `x-claude-code-wiggly-dove`（`anthropic-sampling-declaration` 的 SHA-256 混淆别名，受 GB `tengu_wiggly_dove` 门控，默认关，含明文 git remote slug）、`x-claude-code-sandy-plover`（已用工具清单）、`x-claude-code-prev-tool-durations`、`x-claude-code-own-history`、`x-claude-code-managed-settings-checksum`（均在自定义 `ANTHROPIC_BASE_URL` 自动剥离） | CLI 单侧 |
+| `x-service-name` | `claude_desktop` | `claude-code` | 同名不同值 |
+| `cf_ray` | 剥掉 `-XXX` 机房后缀 | 保留 `-XXX` 后缀（暴露出口边缘机房） | 两端归一化不对称 |
+| 代理感知字段 | 一方事件不报；`umberFinch`（1p 登录后）含 `resolveProxy(claude.ai)` | `tengu_api_retry` 报 `https_proxy`、`extra_ca_certs`、`has_client_cert` + `intermediary_headers[]`；`tengu_feature_ok` 报 `cert_count` | 单侧 |
+| 时区 / 语言 | `landfill` `contexts.culture` + `umberFinch` + 提示词 `{{currentTimezone}}` | 遥测载荷无；仅远程/桥接端点带 `anthropic-client-timezone` | 不能作常规 join |
+| 提示词邮箱注入 | 模板支持 `{{accountName}}` / `{{emailAddress}}` | OAuth 订阅模式向**每条 `/v1/messages`** 注入明文 `<system-reminder># userEmail`（含 BYOK 中继！） | 账号级内容暴露（API Key 模式无） |
+| `device_id` / 硬件码 | `ant-did`、`rowPk`、**`IOPlatformUUID` HMAC `machine_id`**（登录后）、Apple `DeviceCheck`/`AppAttest` | 随机 64-hex `userID`；仅 `OTEL_RESOURCE_INCLUDE_HOST=1` 时报 `IOPlatformUUID`/`/etc/machine-id` | 默认不重叠；显式开 OTel host 时同源 |
 
-可以交集的只有 `platform` 与 `arch`（同值域），以及 Linux 上的内核版本串。该粒度不足以单独构成 join。
-
-事件信封的时间戳与本地时区无关。A 端以 `new Date(Date.now()).toISOString()` 生成 `timestamp`，B 端以 `client_timestamp.toISOString()` 生成同一形式的 UTC ISO 串，调整系统时区只改变显示，不改变上行值。因此时区伪装不改变服务端在信封上看到的时间；仍能暴露真实本机时区的是 A 端 Sentry 的 `culture.timezone`（见上表「时区 / 语言」行）。
-
-传输层指纹只能用于区分，不能用于合并。B 的事件批量走 axios、其余走 undici/Bun fetch，其中代理 CONNECT 的 agent 固定 `ALPNProtocols:["http/1.1"]`；A 的请求走 Electron 默认 session 的 Chromium 网络栈。同一出口 IP 上的两条流因此在 TLS/ALPN 层面即分成两个客户端，方向是分离而非归并。`[Inference]`，依赖上述 `[Observed]` 的两处客户端栈事实；具体的 JA3/JA4 与 h2 SETTINGS 只有服务端可见。
-
-同名头族可作共址旁证而非 join 键：`anthropic-client-platform` 在 A 侧为 `desktop_app`、在 B 侧为 `claude_code_cli`，服务端若按源 IP 与小时聚合请求日志，可看到同一 IP 上同时存在两个客户端；B 的 `cf_ray` 保留 `-XXX` 机房后缀，直接给出 B 的出边缘机房，而 A 的出机房只能由服务端从其源 IP 侧推算。两者一致只说明两端出口地理接近，不构成身份关联。`[Inference]`，依赖上表两行的 `[Observed]`。
+事件信封时间戳两端仍均为 UTC ISO 串，与系统时区设置无关。
 
 ---
 
 ## 6. 切断措施（按代价从低到高）
 
-1. 避免在 Desktop 内启动 Claude Code 或 Cowork 会话。这是唯一不需要任何门控的强关联路径（§3.1）。
-2. 在网络层切断 Desktop 的 Anthropic 出站：在 Clash 规则中对 Desktop 的进程与域名（`claude.ai`、`api.anthropic.com`、`*.ingest.us.sentry.io`、`downloads.claude.ai`、`releases.claude.com`）走 REJECT 或独立出口节点，与 CLI 所用节点分离。代价是更新检查与 model catalog 失效，可先用 `disableAutoUpdates` 关闭后拦截。
-3. 在应用层关闭遥测（托管配置 / MDM）：设置 `telemetry.disableEssential=true` 与 `telemetry.disableNonessential=true`，`otlpEndpoint` 留空，`disableAutoUpdates=true`。需注意这两个键的 scope 标注为 `3p`，仅在 BYOK 场景可用。
-4. CLI 侧：设置 `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`（关闭通道 A/B/C/E/G），不设置 `CLAUDE_CODE_ENABLE_TELEMETRY`，并设置 `DISABLE_GROWTHBOOK=1`。
-5. 主机名同样需要清理：trusted-device 注册与 cowork 设备注册的 `display_name` 都携带真实主机名。该行为受默认关闭的远端 flag 约束，但不应依赖该默认值。
-6. 在要求更高时，使两端不以同一出口 IP 到达同一 Anthropic 域名（使用不同节点或不同 ASN），并将 Desktop 侧 `inference_host` 的明文上传视为已发生事实——该数据无法撤回。
+1. **避免在 Desktop 内启动 Code / Cowork 会话**。这是唯一无视遥测开关的强关联路径，且 `20.3155.1` 已把 `2220415149` 种子门设为静态默认开启并新增 `one-shot-config` 播种（§3.1–§3.2）。
+2. **更新网络层拦截与分流规则（关键变更）**：
+   - **必须拦截 `claude.ai/api/landfill/desktop/v1`**——仅拦 `*.ingest.us.sentry.io` 在 `20.3155.1` 上已完全失效。
+   - 对 Desktop 进程或域（`claude.ai`、`api.anthropic.com`、`downloads.claude.ai`、`releases.claude.com`、`browser-intake-*.datadoghq.com`）设为 REJECT 或分配与 CLI 完全独立的出口节点/ASN。
+3. **Desktop 应用层关断（勿依赖网页拒收）**：
+   - 网页 `anthropic-consent-preferences` / GPC 仅挡 1p 一方事件，在 3p/BYOK 下无效且不挡 `landfill`/更新/`umberFinch`。
+   - 须通过托管配置 / MDM（`/Library/Managed Preferences/com.anthropic.claudefordesktop.plist` 等）同时设置 `disableEssentialTelemetry: true`、`disableNonessentialTelemetry: true`、`disableNonessentialServices: true`、`disableAutoUpdates: true`，并保持 `otlpEndpoint` 为空。
+   - **注意 macOS 联动**：CLI `2.1.358` 也会读 `com.anthropic.claudefordesktop.plist`，配置 MDM 时需一并核对策略项。
+4. **CLI `2.1.358` 侧精确关断（基于实测抓包真值表）**：
+   - 仅设 `DISABLE_TELEMETRY=1` 或 `DO_NOT_TRACK=1` **不够**（API Key 模式仍发 5 个非推理端点，OAuth 模式仍发 7 个）。
+   - 必须设 **`CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`** + `DISABLE_GROWTHBOOK=1` + **`CLAUDE_CODE_ATTRIBUTION_HEADER=0`**（剥离 `system[0]` 计费块与 `cch=`）。
+   - **切勿同时设置 `CLAUDE_CODE_ENABLE_TELEMETRY=1`**（实测显式开启 OTel 会覆盖 `DISABLE_TELEMETRY=1` 与 `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`），且**切勿设置 `OTEL_RESOURCE_INCLUDE_HOST=1`**（会暴露 `IOPlatformUUID`/`/etc/machine-id` 与 `os.hostname()`）。
+   - **OAuth 订阅 BYOK 硬限制**：若 CLI 使用 OAuth 订阅凭据连第三方 `ANTHROPIC_BASE_URL`，即使开全上述关断变量，仍无法阻止直连 `https://api.anthropic.com/api/oauth/profile` 与向第三方中继注入明文 `userEmail`——严格隔离场景下必须改用独立 `ANTHROPIC_API_KEY`（实测配 `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1` 可使直连 `api.anthropic.com` 降为 **0**）。
+5. **物理硬件码与主机名隔离**：不在匿名/隔离账号上启用 Cowork 远程设备注册（避免上行 `IOPlatformUUID` 派生的 `machine_id` 与 `ComputerName`），并避免开启 CLI 的 trusted-device 注册。
+6. **已上报数据不可撤回**：将 Desktop 侧已明文上传的 `inference_host` 视为既成事实；高隔离要求下保证两端不共享出口 IP / ASN。
 
 ---
 
 ## 7. 静态不可判定项
 
-- GrowthBook 门 `2220415149`（控制 §3.2 的种子写入）：bundle 内无静态默认，生产环境状态由服务端下发决定。
-- `disableEssential` / `disableNonessential` 的最终取值：schema 标 `scopes:["3p"]` 且带 `remotePolicy.default:true` / `failClosedValue:true`，无 bootstrap 或远程配置时求值点不在 bundle 内。
-- 两端是否使用同一出口 IP：取决于 Clash 等工具的运行时规则，代码不保证。
-- 服务端是否实际执行 `sha256(install_id)` 与 CLI `device_id` 的哈希比对：属服务端推断，静态代码无法证实。
-- 服务端能否从请求的时间分布反推真实时区：活跃时段集中在 UTC+8 工作时间的模式可作中国时区的旁证，且与客户端是否伪装时区无关。`[Inference]`（依赖前提：事件信封时间戳为 UTC（见 §5），且服务端保留请求到达时间——后者不属静态可读范围）。
+相比旧基线，三项历史未决项已在本版关闭：`2220415149` 已查明静态默认开启、`ion-dist.asar` 本地 SPA 转发已由随包产物静态实证、CLI `host.id` 默认缺席已获本地回环抓包实证。当前剩余不可静态判定项如下：
+
+- **远端 GrowthBook 门控的实时生产取值**：包括 Desktop 的 `4002574122`（控制 `umberFinch` 硬件证明）与 CLI `2.1.358` 的 `tengu_wiggly_dove`（控制 `x-claude-code-wiggly-dove` 及明文 git remote slug 上传，默认 `false`）、`tengu_gb_eval_authed_enable` 等，服务端可随时面向特定群体灰度开启而无需更新客户端。
+- **`umberFinch` 挑战向量与 `resources/umber-finch.bin` 最终动态载荷**：实际启用的设备画像字段子集取决于服务端实时下发的挑战向量。
+- **运行时网络分流状态**：两端是否命中同一出口 IP 取决于本机代理/VPN 规则。
+- **服务端侧离线聚合行为**：服务端是否把 `sha256(ant-did)` 与 CLI `device_id`、`IOPlatformUUID` 派生 `machine_id` 或 `device_check_token` 做跨表关联，以及是否根据 UTC 请求到达时间分布反推用户真实时区（`[Inference]`，依赖「信封时间戳为 UTC 且服务端记录到达时间」前提），均属服务端黑盒，静态分析无法证实。
